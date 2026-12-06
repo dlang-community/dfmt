@@ -1169,6 +1169,7 @@ private:
             && !(currentIs(tok!"if") && indents.topIsWrap());
         if (currentIs(tok!"out") && !peekBackIs(tok!"}"))
             newline();
+        const indentMark = indents.length;
         if (shouldPushIndent)
         {
             if (peekBackIs(tok!"static"))
@@ -1191,7 +1192,17 @@ private:
             writeParens(false);
         }
 
-        if (hasCurrent)
+        if (hasCurrent && currentIs(tok!":"))
+        {
+            // A conditional declaration in colon form (`version (X):`,
+            // `static if (X):`): the declarations follow the colon at the
+            // enclosing level.
+            while (indents.length > indentMark)
+                indents.pop();
+            writeToken();
+            newline();
+        }
+        else if (hasCurrent)
         {
             if (currentIs(tok!"switch") || (currentIs(tok!"final") && peekIs(tok!"switch")))
             {
@@ -1387,6 +1398,21 @@ private:
             writeToken();
             if (hasCurrent && currentIs(tok!"("))
                 write(" ");
+            break;
+        case tok!"debug":
+            writeToken();
+            if (hasCurrent && currentIs(tok!":"))
+            {
+                // `debug:` is not a statement an `else` could follow.
+                inlineElse = false;
+                writeToken();
+                newline();
+            }
+            else if (hasCurrent && !currentIs(tok!"="))
+            {
+                // `debug = Identifier;` gets its spaces from the operator.
+                writeSpace();
+            }
             break;
         default:
             if (peekBackIs(tok!"identifier"))
