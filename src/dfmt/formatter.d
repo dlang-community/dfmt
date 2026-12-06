@@ -1519,10 +1519,11 @@ private:
             regenLineBreakHintsIfNecessary(index);
             immutable bool ufcsWrap = config.dfmt_reflow_property_chains == OptionalBoolean.t
                     && astInformation.ufcsHintLocations.canFindIndex(current.index);
-            // A dot at the start of a statement (a module-scope call such as
-            // `.notify;`) does not continue a property chain.
-            immutable bool startsStatement = peekBackIsOneOf(true,
-                    tok!"{", tok!"}", tok!";", tok!":");
+            // A dot that starts a line or a statement is the module scope
+            // operator (`.notify;`), not the continuation of a property chain.
+            immutable bool startsLine = indentPending && !peekBackIs(tok!"comment");
+            immutable bool startsStatement = startsLine || peekBackIsOneOf(true,
+                    tok!"{", tok!";", tok!":", tok!"return");
             if (!startsStatement && (ufcsWrap || linebreakHints.canFind(index) || onNextLine
                     || (linebreakHints.length == 0 && currentLineLength + nextTokenLength() > config.max_line_length)))
             {
@@ -1788,12 +1789,17 @@ private:
             return;
         }
 
-        simpleNewline();
-
-        if (!justAddedExtraNewline && index > 0 && hasCurrent
-                && tokens[index].line - tokenEndLine(tokens[index - 1]) > 1)
+        // A break requested while the line is still empty only re-evaluates
+        // that line's indentation: it must not leave a blank line behind.
+        if (!indentPending)
         {
             simpleNewline();
+
+            if (!justAddedExtraNewline && index > 0 && hasCurrent
+                    && tokens[index].line - tokenEndLine(tokens[index - 1]) > 1)
+            {
+                simpleNewline();
+            }
         }
 
         justAddedExtraNewline = false;
