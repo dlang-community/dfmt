@@ -149,6 +149,14 @@ private:
     /// Length of the current line (so far)
     uint currentLineLength = 0;
 
+    /// Indentation is emitted lazily, before the first token on a line, so a
+    /// line break emitted before that token cannot leave a whitespace-only
+    /// line behind.
+    bool indentPending;
+
+    /// Indentation level captured when the pending line was started.
+    int pendingIndentLevel;
+
     /// Output to write output to
     OutputRange output;
 
@@ -1511,8 +1519,12 @@ private:
             regenLineBreakHintsIfNecessary(index);
             immutable bool ufcsWrap = config.dfmt_reflow_property_chains == OptionalBoolean.t
                     && astInformation.ufcsHintLocations.canFindIndex(current.index);
-            if (ufcsWrap || linebreakHints.canFind(index) || onNextLine
-                    || (linebreakHints.length == 0 && currentLineLength + nextTokenLength() > config.max_line_length))
+            // A dot at the start of a statement (a module-scope call such as
+            // `.notify;`) does not continue a property chain.
+            immutable bool startsStatement = peekBackIsOneOf(true,
+                    tok!"{", tok!"}", tok!";", tok!":");
+            if (!startsStatement && (ufcsWrap || linebreakHints.canFind(index) || onNextLine
+                    || (linebreakHints.length == 0 && currentLineLength + nextTokenLength() > config.max_line_length)))
             {
                 if (!indents.topIs(tok!"."))
                     indents.push(tok!".");
@@ -1931,6 +1943,7 @@ private:
 
     void write(string str)
     {
+        writeIndent();
         currentLineLength += str.length;
         output.put(str);
     }
@@ -1941,6 +1954,8 @@ private:
         import std.algorithm.searching:countUntil;
         import std.algorithm.iteration:joiner;
         import std.string:lineSplitter;
+
+        writeIndent();
 
         if (current.text is null)
         {
@@ -2017,22 +2032,32 @@ private:
     {
         import dfmt.editorconfig : IndentStyle;
 
+        indentPending = true;
+        pendingIndentLevel = indentLevel;
+        // Count the indentation in the line length up front, so line-breaking
+        // decisions do not change when the spaces are emitted lazily.
+        currentLineLength = pendingIndentLevel * (config.indent_style == IndentStyle.tab
+                ? config.tab_width : config.indent_size);
+    }
+
+    /// Emit the pending indentation. Called before the first token on a line.
+    void writeIndent()
+    {
+        import dfmt.editorconfig : IndentStyle;
+
+        if (!indentPending)
+            return;
+        indentPending = false;
         if (config.indent_style == IndentStyle.tab)
         {
-            foreach (i; 0 .. indentLevel)
-            {
-                currentLineLength += config.tab_width;
+            foreach (i; 0 .. pendingIndentLevel)
                 output.put("\t");
-            }
         }
         else
         {
-            foreach (i; 0 .. indentLevel)
+            foreach (i; 0 .. pendingIndentLevel)
                 foreach (j; 0 .. config.indent_size)
-                {
                     output.put(" ");
-                    currentLineLength++;
-                }
         }
     }
 
