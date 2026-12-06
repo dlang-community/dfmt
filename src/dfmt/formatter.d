@@ -1403,11 +1403,14 @@ private:
             writeToken();
             if (hasCurrent && currentIs(tok!":"))
             {
+                // `debug:` is not a statement an `else` could follow.
+                inlineElse = false;
                 writeToken();
                 newline();
             }
-            else if (!currentIs(tok!"{"))
+            else if (hasCurrent && !currentIs(tok!"="))
             {
+                // `debug = Identifier;` gets its spaces from the operator.
                 writeSpace();
             }
             break;
