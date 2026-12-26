@@ -60,12 +60,22 @@ mixin template StandardEditorConfigFields()
     OptionalBoolean trim_trailing_whitespace;
     int max_line_length = -1;
 
-    void merge(ref const typeof(this) other, const string fileName)
+    /**
+     * Merges the properties that are set in `other` into this configuration.
+     * Properties that are unspecified in `other` keep their current value.
+     * The section is applied only if its pattern matches `matchPath`.
+     *
+     * Params:
+     *     other = the section to merge in
+     *     matchPath = path of the target file relative to the directory
+     *         containing the `.editorconfig` file that defined `other`
+     */
+    void merge(ref const typeof(this) other, const string matchPath)
     {
         import dfmt.globmatch_editorconfig : globMatchEditorConfig;
         import std.array : front, popFront, empty, save;
 
-        if (other.pattern is null || !ecMatch(fileName, other.pattern))
+        if (other.pattern is null || !ecMatch(matchPath, other.pattern))
             return;
         foreach (N; FieldNameTuple!(typeof(this)))
         {
@@ -85,15 +95,29 @@ mixin template StandardEditorConfigFields()
         }
     }
 
-    private bool ecMatch(string fileName, string patt)
+    /**
+     * Matches an EditorConfig section pattern against a file path. Patterns
+     * without a slash match the base name of the file; patterns containing a
+     * slash match the whole path relative to the config directory. A leading
+     * slash anchors the pattern to the config directory.
+     *
+     * Params:
+     *     matchPath = the file path to match
+     *     patt = the section pattern
+     * Returns:
+     *     true if the pattern matches the file
+     */
+    private bool ecMatch(string matchPath, string patt)
     {
-        import std.algorithm : canFind;
+        import std.algorithm : canFind, startsWith;
         import std.path : baseName;
         import dfmt.globmatch_editorconfig : globMatchEditorConfig;
 
-        if (!pattern.canFind("/"))
-            fileName = fileName.baseName;
-        return fileName.globMatchEditorConfig(patt);
+        if (!patt.canFind("/"))
+            matchPath = matchPath.baseName;
+        else if (patt.startsWith("/"))
+            patt = patt[1 .. $];
+        return matchPath.globMatchEditorConfig(patt);
     }
 }
 
@@ -114,6 +138,14 @@ unittest
 }
 
 /**
+ * Loads the EditorConfig configuration for the file at the given path.
+ * `.editorconfig` files are searched in the file's directory and its ancestors,
+ * stopping at the first file with `root = true`.
+ *
+ * Section patterns containing a slash are matched against the path of the file
+ * relative to the directory containing the `.editorconfig` file; patterns
+ * without a slash are matched against the file's base name.
+ *
  * Params:
  *     path = the path to the file
  * Returns:
@@ -121,43 +153,82 @@ unittest
  */
 EC getConfigFor(EC)(string path)
 {
-    import std.stdio : File;
-    import std.regex : regex, match;
-    import std.path : globMatch, dirName, baseName, pathSplitter, buildPath,
-        absolutePath;
+    import std.path : pathSplitter, buildPath, absolutePath;
     import std.algorithm : reverse, map, filter;
     import std.array : array;
     import std.file : isDir;
 
     EC result;
     EC[][] configs;
+    string[] matchPaths;
     immutable expanded = absolutePath(path);
     immutable bool id = isDir(expanded);
-    immutable string fileName = id ? "dummy.d" : baseName(expanded);
     string[] pathParts = cast(string[]) pathSplitter(expanded).array();
 
     for (size_t i = pathParts.length; i > 1; i--)
     {
         EC[] sections = parseConfig!EC(buildPath(pathParts[0 .. i]));
         if (sections.length)
+        {
             configs ~= sections;
-        if (!sections.map!(a => a.root).filter!(a => a == OptionalBoolean.t).empty)
+            // Path that the section patterns of this file are matched against:
+            // relative to the directory containing the .editorconfig file.
+            matchPaths ~= id ? "dummy.d" : buildPath(pathParts[i .. $]);
+        }
+        if (!sections.map!(a => a.root)
+                .filter!(a => a == OptionalBoolean.t)
+                .empty)
             break;
     }
     reverse(configs);
-    static if (__VERSION__ >= 2067)
-    {
-        import std.algorithm : each;
-
-        configs.each!(a => a.each!(b => result.merge(b, fileName)))();
-    }
-    else
-    {
-        foreach (c; configs)
-            foreach (d; c)
-                result.merge(d, fileName);
-    }
+    reverse(matchPaths);
+    foreach (idx, sections; configs)
+        foreach (section; sections)
+            result.merge(section, matchPaths[idx]);
     return result;
+}
+
+unittest
+{
+    import std.conv : to;
+    import std.file : exists, mkdirRecurse, rmdirRecurse, tempDir, write;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+
+    static struct Config
+    {
+        mixin StandardEditorConfigFields;
+    }
+
+    immutable root = buildPath(tempDir(), "dfmt_editorconfig_test_" ~ thisProcessID().to!string);
+    mkdirRecurse(buildPath(root, "sub"));
+    scope (exit)
+    {
+        if (root.exists)
+            rmdirRecurse(root);
+    }
+
+    immutable nestedFile = buildPath(root, "sub", "test.d");
+    immutable rootFile = buildPath(root, "test.d");
+    immutable rootConfig = buildPath(root, ".editorconfig");
+    write(nestedFile, "");
+    write(rootFile, "");
+
+    // A pattern containing a slash is matched against the path relative to
+    // the directory containing the .editorconfig file.
+    write(rootConfig, "[sub/**.d]\nroot = true\nindent_size = 8\n");
+    assert(getConfigFor!Config(nestedFile).indent_size == 8);
+    assert(getConfigFor!Config(rootFile).indent_size == -1);
+
+    // A leading slash anchors the pattern to the config directory.
+    write(rootConfig, "[/test.d]\nroot = true\nindent_size = 2\n");
+    assert(getConfigFor!Config(rootFile).indent_size == 2);
+    assert(getConfigFor!Config(nestedFile).indent_size == -1);
+
+    // A pattern without a slash is matched against the base name at any depth.
+    write(rootConfig, "[*.d]\nroot = true\nindent_size = 4\n");
+    assert(getConfigFor!Config(nestedFile).indent_size == 4);
+    assert(getConfigFor!Config(rootFile).indent_size == 4);
 }
 
 private EC[] parseConfig(EC)(string dir)
