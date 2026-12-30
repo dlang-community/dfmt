@@ -838,6 +838,10 @@ private:
                 || isBasicType(tokens[index].type)
                 || currentIs(tok!"invariant")
                 || currentIs(tok!"extern")
+                || currentIs(tok!"version")
+                || currentIs(tok!"debug")
+                || currentIs(tok!"import")
+                || currentIs(tok!"module")
                 || currentIs(tok!"identifier"))
                 && !currentIsIndentedTemplateConstraint())
         {
