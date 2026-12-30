@@ -469,18 +469,19 @@ private:
 
     void skipFormatting()
     {
-        size_t dfmtOff = index;
-        size_t dfmtOn = index;
+        immutable size_t dfmtOff = index;
+        // without a `dfmt on` comment, the rest of the file is skipped
+        size_t dfmtOn = tokens.length;
         foreach (i; dfmtOff + 1 .. tokens.length)
         {
-            dfmtOn = i;
-            if (tokens[i].type != tok!"comment")
-                continue;
-            immutable string commentText = commentText(i);
-            if (commentText == "dfmt on")
+            if (tokens[i].type == tok!"comment" && commentText(i) == "dfmt on")
+            {
+                dfmtOn = i;
                 break;
+            }
         }
-        write(cast(string) rawSource[tokens[dfmtOff].index .. tokens[dfmtOn].index]);
+        immutable size_t end = dfmtOn < tokens.length ? tokens[dfmtOn].index : rawSource.length;
+        write(cast(string) rawSource[tokens[dfmtOff].index .. end]);
         index = dfmtOn;
     }
 
